@@ -1,17 +1,7 @@
-"use client";
+"use client"
 import { useState, useEffect, useRef, useCallback } from "react"
 import type React from "react"
-import {
-  Clock,
-  Plus,
-  Headphones,
-  ExternalLink,
-  ChevronLeft,
-  ChevronRight,
-  GripHorizontal,
-  Play,
-  Pause,
-} from "lucide-react"
+import { Plus, Headphones, ExternalLink, ChevronLeft, ChevronRight, GripHorizontal, Play, Pause } from "lucide-react"
 import Navbar from "../navbar/page"
 import Sidebar from "@/components/ui/sidebar"
 import { useRouter } from "next/navigation"
@@ -19,8 +9,7 @@ import { AddToPlaylistModal, CreatePlaylistModal, PlaylistModalStyles } from "@/
 import FeaturedPlaylistsSection from "@/components/ui/featured-playlist-section"
 import SoundSpectrum from "@/components/ui/sound-spectrum"
 import BestsellersSection from "@/components/ui/bestsellers-section"
-import Footer from "@/components/ui/footer";
-
+import Footer from "@/components/ui/footer"
 
 // Define TypeScript interfaces for our data structures
 interface ApiResponse {
@@ -41,13 +30,6 @@ interface ProcessedSong {
   coverUrl: string
 }
 
-interface SongCardProps {
-  song: ProcessedSong;
-  onAddToPlaylist: (song: ProcessedSong) => void;
-
-}
-
-
 interface Playlist {
   id: number
   title: string
@@ -59,17 +41,72 @@ interface Position {
   y: number
 }
 
-// SongCard Component
-const SongCard: React.FC<SongCardProps> = ({ song }) => {
+// Add a new interface for liked songs state
+interface LikedSongsState {
+  [key: string]: boolean
+}
+
+// Update the SongCard component props to include the like functionality
+interface SongCardProps {
+  song: ProcessedSong
+  onAddToPlaylist: (song: ProcessedSong) => void
+  onPreview?: (trackId: string | null) => void
+  setHoveredSong?: (song: ProcessedSong | null) => void
+  handleSongHover?: (song: ProcessedSong | null) => void
+  isLiked?: boolean
+  onLike?: (song: ProcessedSong) => void
+}
+
+// Update the SongCard component to include a like button
+const SongCard: React.FC<SongCardProps> = ({
+  song,
+  onAddToPlaylist,
+  onPreview,
+  handleSongHover,
+  isLiked = false,
+  onLike,
+}) => {
   const [isHovered, setIsHovered] = useState(false)
+  const router = useRouter()
+
+  const handleMouseEnter = () => {
+    setIsHovered(true)
+    if (handleSongHover) {
+      handleSongHover(song)
+    }
+    if (onPreview && song.spotifyTrackId) {
+      onPreview(song.spotifyTrackId)
+    }
+  }
+
+  const handleMouseLeave = () => {
+    setIsHovered(false)
+    if (handleSongHover) {
+      handleSongHover(null)
+    }
+  }
+
+  const handleClick = () => {
+    if (song.spotifyTrackId) {
+      router.push(`/song/${song.spotifyTrackId}`)
+    }
+  }
+
+  const handleLikeClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (onLike) {
+      onLike(song)
+    }
+  }
 
   return (
     <div
       className="relative cursor-pointer"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onClick={handleClick}
     >
-      <div className="relative overflow-hidden rounded-lg shadow-lg">
+      <div className={`relative overflow-hidden rounded-lg shadow-lg ${isHovered ? "ring-2 ring-sky-300" : ""}`}>
         <img
           src={song.coverUrl || "/placeholder.svg"}
           alt={song.title}
@@ -82,10 +119,32 @@ const SongCard: React.FC<SongCardProps> = ({ song }) => {
           <h3 className={`font-medium truncate ${isHovered ? "text-white" : "text-gray-200"}`}>{song.title}</h3>
           <p className={`text-sm truncate ${isHovered ? "text-gray-200" : "text-gray-300"}`}>{song.artist}</p>
         </div>
-        <div className={`absolute top-2 right-2 transition-opacity ${isHovered ? "opacity-100" : "opacity-0"}`}>
+        <div
+          className={`absolute top-2 right-2 transition-opacity ${isHovered ? "opacity-100" : "opacity-0"} flex gap-2`}
+        >
+          <button
+            onClick={handleLikeClick}
+            className={`${isLiked ? "bg-red-500" : "bg-gray-500"} rounded-full p-1.5 shadow-lg hover:bg-red-400 transition-colors`}
+            aria-label={isLiked ? "Unlike" : "Like"}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill={isLiked ? "white" : "none"}
+              stroke="white"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+            </svg>
+          </button>
           <button
             onClick={(e) => {
               e.stopPropagation()
+              onAddToPlaylist(song)
             }}
             className="bg-gray-500 rounded-full p-1.5 shadow-lg hover:bg-gray-400 transition-colors"
           >
@@ -97,8 +156,9 @@ const SongCard: React.FC<SongCardProps> = ({ song }) => {
   )
 }
 
+// Add likedSongs state and like functionality to the main component
 export default function DiscoverPage() {
-  // State for hovered song
+  // Existing state
   const [hoveredSong, setHoveredSong] = useState<ProcessedSong | null>(null)
   const [popularSongs, setPopularSongs] = useState<ProcessedSong[]>([])
   const [trendingSongs, setTrendingSongs] = useState<ProcessedSong[]>([])
@@ -106,6 +166,11 @@ export default function DiscoverPage() {
   const [isTrendingLoading, setIsTrendingLoading] = useState<boolean>(true)
   const [popularError, setPopularError] = useState<string | null>(null)
   const [trendingError, setTrendingError] = useState<string | null>(null)
+
+  // New state for liked songs
+  const [likedSongs, setLikedSongs] = useState<LikedSongsState>({})
+  const [isLikingInProgress, setIsLikingInProgress] = useState<{ [key: string]: boolean }>({})
+
   const [playlists, setPlaylists] = useState<Playlist[]>([])
   const [selectedPlaylist, setSelectedPlaylist] = useState<number | null>(null)
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false)
@@ -121,22 +186,22 @@ export default function DiscoverPage() {
   const [hoveredArtistIndex, setHoveredArtistIndex] = useState<number | null>(null)
 
   // States for draggable player
-  const [playerPosition, setPlayerPosition] = useState<Position | null>(null);
+  const [playerPosition, setPlayerPosition] = useState<Position | null>(null)
 
   useEffect(() => {
     const updatePosition = () => {
       setPlayerPosition({
         x: window.innerWidth - 400,
         y: window.innerHeight - 120,
-      });
-    };
-  
-    updatePosition(); // Initial set
-    window.addEventListener("resize", updatePosition);
-  
-    return () => window.removeEventListener("resize", updatePosition);
-  }, []);
-  
+      })
+    }
+
+    updatePosition() // Initial set
+    window.addEventListener("resize", updatePosition)
+
+    return () => window.removeEventListener("resize", updatePosition)
+  }, [])
+
   const [isDragging, setIsDragging] = useState(false)
   const [dragOffset, setDragOffset] = useState<Position>({ x: 0, y: 0 })
   const playerRef = useRef<HTMLDivElement>(null)
@@ -279,7 +344,7 @@ export default function DiscoverPage() {
     // Set a timer to update the actual hovered song after delay
     hoverTimerRef.current = setTimeout(() => {
       setHoveredSong(song)
-    }, 2000) // 2 second delay for better UX
+    }, 500) // Reduced from 2000ms to 500ms for better UX
   }, [])
 
   // Draggable player functions
@@ -368,6 +433,79 @@ export default function DiscoverPage() {
       }
     }
   }, [])
+
+  // Function to handle liking/unliking a song
+  const handleLikeSong = async (song: ProcessedSong) => {
+    if (!song.spotifyTrackId) return
+
+    // Prevent multiple clicks
+    if (isLikingInProgress[song.spotifyTrackId]) return
+
+    try {
+      setIsLikingInProgress((prev) => ({ ...prev, [song.spotifyTrackId]: true }))
+
+      const token = localStorage.getItem("access_token") || ""
+
+      const response = await fetch(`http://127.0.0.1:8000/songs/${song.spotifyTrackId}/like/`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      })
+
+      if (!response.ok) {
+        throw new Error(`Failed to like song: ${response.status}`)
+      }
+
+      const data = await response.json()
+
+      // Update liked songs state
+      setLikedSongs((prev) => ({
+        ...prev,
+        [song.spotifyTrackId]: data.liked,
+      }))
+    } catch (error) {
+      console.error("Error liking song:", error)
+    } finally {
+      setIsLikingInProgress((prev) => ({ ...prev, [song.spotifyTrackId]: false }))
+    }
+  }
+
+  // Function to fetch liked songs
+  const fetchLikedSongs = async () => {
+    try {
+      const token = localStorage.getItem("access_token") || ""
+
+      const response = await fetch("http://127.0.0.1:8000/user/liked-songs/", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      })
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch liked songs: ${response.status}`)
+      }
+
+      const data = await response.json()
+
+      if (data.status === "success" && Array.isArray(data.songs)) {
+        // Convert array of liked songs to a map for easier lookup
+        const likedSongsMap: LikedSongsState = {}
+        data.songs.forEach((song: any) => {
+          if (song.spotify_id) {
+            likedSongsMap[song.spotify_id] = true
+          }
+        })
+
+        setLikedSongs(likedSongsMap)
+      }
+    } catch (error) {
+      console.error("Error fetching liked songs:", error)
+    }
+  }
 
   useEffect(() => {
     // Fetch popular songs from your API
@@ -529,6 +667,9 @@ export default function DiscoverPage() {
 
     // Fetch playlists
     fetchPlaylists()
+
+    // Fetch liked songs
+    fetchLikedSongs()
 
     // Fetch actual API data
     fetchPopularSongs()
@@ -698,10 +839,11 @@ export default function DiscoverPage() {
     })
   }
 
+  // Update the renderScrollableSection function to pass liked status to SongCard
   const renderScrollableSection = (
     title: string,
     icon: React.ReactNode,
-    items: React.ReactNode[],
+    items: ProcessedSong[],
     containerRef: React.RefObject<HTMLDivElement>,
     isLoading: boolean,
     error: string | null,
@@ -745,7 +887,18 @@ export default function DiscoverPage() {
               className="flex overflow-x-auto scrollbar-hide gap-6 pb-4 scroll-smooth"
               style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
             >
-              {items}
+              {items.map((song) => (
+                <div key={song.id} className="flex-shrink-0 w-[16%] min-w-[150px]">
+                  <SongCard
+                    song={song}
+                    onAddToPlaylist={() => openAddToPlaylistModal(song)}
+                    onPreview={handlePreview}
+                    handleSongHover={handleSongHover}
+                    isLiked={!!likedSongs[song.spotifyTrackId]}
+                    onLike={handleLikeSong}
+                  />
+                </div>
+              ))}
             </div>
 
             {/* Right scroll button */}
@@ -770,7 +923,12 @@ export default function DiscoverPage() {
     )
   }
 
-  // Render the Vinyl Record Player for Recently Added section
+  // Update the Popular Tracks Section to use the modified renderScrollableSection
+  // In the return statement, replace the renderScrollableSection call for Popular Tracks with:
+
+  // Update the featured track section to include like button
+  // In the return statement, find the featured track div and update it to include the like button:
+
   const renderVinylPlayer = () => {
     const currentSong = recentSongs.current[currentSlideIndex]
 
@@ -779,9 +937,7 @@ export default function DiscoverPage() {
     return (
       <section className="mb-16 relative w-1/2 group/player mr-4">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold flex items-center text-white">
-            Popular Albums
-          </h2>
+          <h2 className="text-xl font-bold flex items-center text-white">Popular Albums</h2>
           <a href="#" className="text-sm text-gray-400 hover:underline">
             See All
           </a>
@@ -1012,80 +1168,92 @@ export default function DiscoverPage() {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       {/* Featured track (larger) */}
-                      {trendingSongs.length > 0 && (
-                        <div className="md:col-span-1 md:row-span-2 group cursor-pointer">
-                          <div className="relative overflow-hidden rounded-lg shadow-lg h-full">
-                            <img
-                              src={trendingSongs[0]?.coverUrl || "/placeholder.svg"}
-                              alt={trendingSongs[0]?.title}
-                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent opacity-80"></div>
-                            <div className="absolute bottom-0 left-0 p-4">
-                              <div className="text-xs uppercase tracking-wider text-gray-300 mb-1">Featured Track</div>
-                              <h3 className="text-white text-xl font-bold truncate">{trendingSongs[0]?.title}</h3>
-                              <p className="text-gray-300 text-sm truncate">{trendingSongs[0]?.artist}</p>
+                      <div
+                        className="md:col-span-1 md:row-span-2 group cursor-pointer"
+                        onClick={() => trendingSongs[0] && router.push(`/song/${trendingSongs[0].spotifyTrackId}`)}
+                        onMouseEnter={() => trendingSongs[0] && handleSongHover(trendingSongs[0])}
+                        onMouseLeave={() => handleSongHover(null)}
+                      >
+                        <div
+                          className={`relative overflow-hidden rounded-lg shadow-lg h-full ${hoveredSong === trendingSongs[0] ? "ring-2 ring-sky-300" : ""}`}
+                        >
+                          <img
+                            src={trendingSongs[0]?.coverUrl || "/placeholder.svg"}
+                            alt={trendingSongs[0]?.title}
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent opacity-80"></div>
+                          <div className="absolute bottom-0 left-0 p-4">
+                            <div className="text-xs uppercase tracking-wider text-gray-300 mb-1">Featured Track</div>
+                            <h3 className="text-white text-xl font-bold truncate">{trendingSongs[0]?.title}</h3>
+                            <p className="text-gray-300 text-sm truncate">{trendingSongs[0]?.artist}</p>
 
-                              <div className="flex gap-2 mt-3">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    trendingSongs[0] && openAddToPlaylistModal(trendingSongs[0])
-                                  }}
-                                  className="bg-gray-500 rounded-full p-1.5 shadow-lg hover:bg-gray-400 transition-colors"
+                            <div className="flex gap-2 mt-3">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  trendingSongs[0] && handleLikeSong(trendingSongs[0])
+                                }}
+                                className={`${trendingSongs[0] && likedSongs[trendingSongs[0].spotifyTrackId] ? "bg-red-500" : "bg-gray-500"} rounded-full p-1.5 shadow-lg hover:bg-red-400 transition-colors`}
+                                aria-label={
+                                  trendingSongs[0] && likedSongs[trendingSongs[0].spotifyTrackId] ? "Unlike" : "Like"
+                                }
+                              >
+                                <svg
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  width="16"
+                                  height="16"
+                                  viewBox="0 0 24 24"
+                                  fill={
+                                    trendingSongs[0] && likedSongs[trendingSongs[0].spotifyTrackId] ? "white" : "none"
+                                  }
+                                  stroke="white"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
                                 >
-                                  <Plus size={16} className="text-white" />
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    trendingSongs[0] &&
-                                      window.open(
-                                        `https://open.spotify.com/track/${trendingSongs[0].spotifyTrackId}`,
-                                        "_blank",
-                                      )
-                                  }}
-                                  className="bg-white/10 backdrop-blur-sm rounded-full p-1.5 shadow-lg hover:bg-white/20 transition-colors"
-                                >
-                                  <ExternalLink size={16} className="text-white" />
-                                </button>
-                              </div>
+                                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                                </svg>
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  trendingSongs[0] && openAddToPlaylistModal(trendingSongs[0])
+                                }}
+                                className="bg-gray-500 rounded-full p-1.5 shadow-lg hover:bg-gray-400 transition-colors"
+                              >
+                                <Plus size={16} className="text-white" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  trendingSongs[0] &&
+                                    window.open(
+                                      `https://open.spotify.com/track/${trendingSongs[0].spotifyTrackId}`,
+                                      "_blank",
+                                    )
+                                }}
+                                className="bg-white/10 backdrop-blur-sm rounded-full p-1.5 shadow-lg hover:bg-white/20 transition-colors"
+                              >
+                                <ExternalLink size={16} className="text-white" />
+                              </button>
                             </div>
                           </div>
                         </div>
-                      )}
+                      </div>
 
                       {/* 3x2 grid for other trending tracks */}
                       <div className="md:col-span-2 grid grid-cols-3 gap-6">
                         {trendingSongs.slice(1, 7).map((song) => (
-                          <div
-                            key={song.id}
-                            className="group cursor-pointer"
-                            onClick={() => song && openAddToPlaylistModal(song)}
-                          >
-                            <div className="relative overflow-hidden rounded-lg shadow-lg">
-                              <img
-                                src={song.coverUrl || "/placeholder.svg"}
-                                alt={song.title}
-                                className="w-full aspect-square object-cover transition-transform duration-500 group-hover:scale-110"
-                              />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent opacity-80"></div>
-                              <div className="absolute bottom-0 left-0 p-3">
-                                <h3 className="text-white font-medium truncate">{song.title}</h3>
-                                <p className="text-gray-300 text-sm truncate">{song.artist}</p>
-                              </div>
-                              <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    openAddToPlaylistModal(song)
-                                  }}
-                                  className="bg-gray-500 rounded-full p-1.5 shadow-lg hover:bg-gray-400 transition-colors"
-                                >
-                                  <Plus size={16} className="text-white" />
-                                </button>
-                              </div>
-                            </div>
+                          <div key={song.id} className="flex-shrink-0 w-full">
+                            <SongCard
+                              song={song}
+                              onAddToPlaylist={() => openAddToPlaylistModal(song)}
+                              onPreview={handlePreview}
+                              handleSongHover={handleSongHover}
+                              isLiked={!!likedSongs[song.spotifyTrackId]}
+                              onLike={handleLikeSong}
+                            />
                           </div>
                         ))}
                       </div>
@@ -1126,19 +1294,7 @@ export default function DiscoverPage() {
               {renderScrollableSection(
                 "Popular Tracks",
                 <Headphones size={24} className="mr-2 text-gray-400" />,
-                popularSongs
-                  .filter((song) => song.coverUrl)
-                  .map((song) => (
-                    <div key={song.id} className="flex-shrink-0 w-[16%] min-w-[150px]">
-                      <SongCard
-                        song={song}
-                        onAddToPlaylist={() => openAddToPlaylistModal(song)}
-                        onPreview={handlePreview}
-                        setHoveredSong={handleSongHover}
-                        handleSongHover={handleSongHover}
-                      />
-                    </div>
-                  )),
+                popularSongs.filter((song) => song.coverUrl),
                 popularContainerRef,
                 isPopularLoading,
                 popularError,
@@ -1229,10 +1385,7 @@ export default function DiscoverPage() {
                 {renderVinylPlayer()}
                 <section className="mb-16 relative w-full md:w-1/2">
                   <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-xl font-bold flex items-center text-blue-700">
-                    
-                     
-                    </h2>
+                    <h2 className="text-xl font-bold flex items-center text-blue-700"></h2>
                     <a href="#" className="text-sm text-gray-400 hover:underline">
                       Shuffle
                     </a>
@@ -1251,8 +1404,6 @@ export default function DiscoverPage() {
                   )}
                 </section>
               </div>
-
-          
             </>
           )}
         </div>
@@ -1260,88 +1411,86 @@ export default function DiscoverPage() {
         {/* Featured Playlists Section */}
         <FeaturedPlaylistsSection />
         <BestsellersSection />
-         {/* Popular People Section */}
-         <section className="mb-20 mt-20 p-6 relative">
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-xl font-bold text-white">Explore people</h2>
-                  <a href="#" className="text-sm text-gray-400 hover:text-white transition-colors">
-                    View All
-                  </a>
-                </div>
+        {/* Popular People Section */}
+        <section className="mb-20 mt-20 p-6 relative">
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-xl font-bold text-white">Explore people</h2>
+            <a href="#" className="text-sm text-gray-400 hover:text-white transition-colors">
+              View All
+            </a>
+          </div>
 
-                <div className="relative group">
-                  {/* Left scroll button */}
-                  <button
-                    onClick={() => scrollContainer(artistsContainerRef, "left")}
-                    className="absolute left-0 top-1/2 -translate-y-1/2 z-10 bg-gray-800/80 hover:bg-gray-700 text-white rounded-full p-2 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg -ml-3"
-                    aria-label="Scroll left"
-                  >
-                    <ChevronLeft size={20} />
-                  </button>
+          <div className="relative group">
+            {/* Left scroll button */}
+            <button
+              onClick={() => scrollContainer(artistsContainerRef, "left")}
+              className="absolute left-0 top-1/2 -translate-y-1/2 z-10 bg-gray-800/80 hover:bg-gray-700 text-white rounded-full p-2 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg -ml-3"
+              aria-label="Scroll left"
+            >
+              <ChevronLeft size={20} />
+            </button>
 
-                  {/* Scrollable container */}
-                  <div
-                    ref={artistsContainerRef}
-                    className="flex overflow-x-auto scrollbar-hide gap-8 pb-4 scroll-smooth"
-                    style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
-                  >
-                    {isPopularLoading
-                      ? Array(7)
-                          .fill(0)
-                          .map((_, i) => (
-                            <div key={i} className="flex-shrink-0 w-[12%] min-w-[80px] flex flex-col items-center">
-                              <div className="w-full aspect-square bg-gray-800 rounded-md animate-pulse mb-2"></div>
-                              <div className="h-3 w-3/4 bg-gray-800 rounded animate-pulse"></div>
-                            </div>
-                          ))
-                      : popularSongs.map((song, index) => (
-                          <div
-                            key={`artist-${index}`}
-                            className="flex-shrink-0 w-[12%] min-w-[80px] p-1 flex flex-col items-center cursor-pointer hover:scale-105 transition-transform"
-                            onMouseEnter={() => setHoveredArtistIndex(index)}
-                            onMouseLeave={() => setHoveredArtistIndex(null)}
-                          >
-                            <div className="w-full aspect-square bg-gray-800 rounded-full overflow-hidden mb-2 relative">
-                              <img
-                                src={song.coverUrl || "/placeholder.svg"}
-                                alt={song.artist}
-                                className={`w-full h-full object-cover ${hoveredArtistIndex === index ? "brightness-110" : ""}`}
-                              />
-                              <div
-                                className={`absolute inset-0 bg-black rounded-full transition-opacity ${
-                                  hoveredArtistIndex === index ? "opacity-40" : "opacity-0"
-                                }`}
-                              ></div>
-                            </div>
-                            <span
-                              className={`text-xs truncate w-full text-center transition-colors ${
-                                hoveredArtistIndex === index ? "text-white" : "text-gray-300"
-                              }`}
-                            >
-                              {song.artist}
-                            </span>
-                          </div>
-                        ))}
-                  </div>
+            {/* Scrollable container */}
+            <div
+              ref={artistsContainerRef}
+              className="flex overflow-x-auto scrollbar-hide gap-8 pb-4 scroll-smooth"
+              style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+            >
+              {isPopularLoading
+                ? Array(7)
+                    .fill(0)
+                    .map((_, i) => (
+                      <div key={i} className="flex-shrink-0 w-[12%] min-w-[80px] flex flex-col items-center">
+                        <div className="w-full aspect-square bg-gray-800 rounded-md animate-pulse mb-2"></div>
+                        <div className="h-3 w-3/4 bg-gray-800 rounded animate-pulse"></div>
+                      </div>
+                    ))
+                : popularSongs.map((song, index) => (
+                    <div
+                      key={`artist-${index}`}
+                      className="flex-shrink-0 w-[12%] min-w-[80px] p-1 flex flex-col items-center cursor-pointer hover:scale-105 transition-transform"
+                      onMouseEnter={() => setHoveredArtistIndex(index)}
+                      onMouseLeave={() => setHoveredArtistIndex(null)}
+                    >
+                      <div className="w-full aspect-square bg-gray-800 rounded-full overflow-hidden mb-2 relative">
+                        <img
+                          src={song.coverUrl || "/placeholder.svg"}
+                          alt={song.artist}
+                          className={`w-full h-full object-cover ${hoveredArtistIndex === index ? "brightness-110" : ""}`}
+                        />
+                        <div
+                          className={`absolute inset-0 bg-black rounded-full transition-opacity ${
+                            hoveredArtistIndex === index ? "opacity-40" : "opacity-0"
+                          }`}
+                        ></div>
+                      </div>
+                      <span
+                        className={`text-xs truncate w-full text-center transition-colors ${
+                          hoveredArtistIndex === index ? "text-white" : "text-gray-300"
+                        }`}
+                      >
+                        {song.artist}
+                      </span>
+                    </div>
+                  ))}
+            </div>
 
-                  {/* Right scroll button */}
-                  <button
-                    onClick={() => scrollContainer(artistsContainerRef, "right")}
-                    className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-gray-800/80 hover:bg-gray-700 text-white rounded-full p-2 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg -mr-3"
-                    aria-label="Scroll right"
-                  >
-                    <ChevronRight size={20} />
-                  </button>
+            {/* Right scroll button */}
+            <button
+              onClick={() => scrollContainer(artistsContainerRef, "right")}
+              className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-gray-800/80 hover:bg-gray-700 text-white rounded-full p-2 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg -mr-3"
+              aria-label="Scroll right"
+            >
+              <ChevronRight size={20} />
+            </button>
 
-                  {/* Gradient fades for edges */}
-                  <div className="absolute left-0 top-0 bottom-0 w-12 bg-gradient-to-r from-[#151b27] to-transparent pointer-events-none"></div>
-                  <div className="absolute right-0 top-0 bottom-0 w-12 bg-gradient-to-l from-[#151b27] to-transparent pointer-events-none"></div>
-                </div>
-              </section>
-             
-
+            {/* Gradient fades for edges */}
+            <div className="absolute left-0 top-0 bottom-0 w-12 bg-gradient-to-r from-[#151b27] to-transparent pointer-events-none"></div>
+            <div className="absolute right-0 top-0 bottom-0 w-12 bg-gradient-to-l from-[#151b27] to-transparent pointer-events-none"></div>
+          </div>
+        </section>
       </div>
- <Footer />
+      <Footer />
       {/* Playlist Modals */}
       <AddToPlaylistModal
         isOpen={isPlaylistModalOpen}

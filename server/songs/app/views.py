@@ -57,6 +57,7 @@ from django.conf import settings
 from django.db import models
 from .spotify_utils import get_spotify_token, get_spotify_track, store_spotify_tracks, get_recommendations_for_new_user, get_related_spotify_tracks
 
+from django.views.decorators.csrf import csrf_protect
 
 def check_db(request):
     db_name = connection.settings_dict["NAME"]
@@ -67,31 +68,23 @@ def csrf_token(request):
 from django.contrib.auth import logout
 
 
+ # Require login
 @api_view(['POST'])
+@permission_classes([AllowAny])
 def login_view(request):
     """Handles user login"""
-   
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'status': 'error', 'message': 'Invalid JSON format'}, status=400)
-    try:
-        if not request.body:
-            return JsonResponse({'status': 'error', 'message': 'Empty request body'}, status=400)
 
-        data = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({'status': 'error', 'message': 'Invalid JSON format'}, status=400)
+    username = request.data.get('username', '').strip()
+    password = request.data.get('password', '').strip()
 
-    username = data.get('username', '').strip()
-    password = data.get('password', '').strip()
+    if not username or not password:
+        return JsonResponse({'status': 'error', 'message': 'Username and password required'}, status=400)
 
     user = authenticate(username=username, password=password)
 
     if user is not None:
         refresh = RefreshToken.for_user(user)
-        refresh.set_exp(lifetime=timedelta(days=7)) 
+        refresh.set_exp(lifetime=timedelta(days=7))
         access_token = str(refresh.access_token)
         refresh_token = str(refresh)
 
@@ -102,11 +95,11 @@ def login_view(request):
             'message': 'Login successful'
         })
     else:
-        return JsonResponse({'status': 'error', 'message': 'Invalid credentials'}, status=400)
+        return JsonResponse({'status': 'error', 'message': 'Invalid credentials'}, status=401)
 
 
-@csrf_exempt
 @api_view(['POST'])
+@permission_classes([AllowAny])  # Only allow POST method
 def signup_view(request):
     """Handles user signup and initial profile creation"""
     if request.method == 'POST':
@@ -162,6 +155,11 @@ def signup_view(request):
             'access': access_token,
             'refresh': refresh_token
         }, status=201)
+    
+
+@csrf_protect  # Enforce CSRF protection# Require login
+@api_view(['POST'])  # Only allow POST method
+@permission_classes([IsAuthenticated])     
 def spotify_login(request):
     """Initiates Spotify OAuth login"""
     scope = 'user-read-private user-read-email user-top-read user-library-read'
@@ -170,7 +168,9 @@ def spotify_login(request):
     auth_url = f'{spotify_auth_url}?client_id={settings.SPOTIFY_CLIENT_ID}&response_type=code&redirect_uri={redirect_uri}&scope={scope}'
     return redirect(auth_url)
 
-
+@csrf_protect  # Enforce CSRF protection  # Require login
+@api_view(['POST'])  # Only allow POST method
+@permission_classes([IsAuthenticated]) 
 def spotify_callback(request):
     """Handles the callback from Spotify after authentication"""
     code = request.GET.get('code')
@@ -234,7 +234,8 @@ access_token_cache = {
 }
 
 
-@csrf_exempt
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def spotify_search(request):
     """
     Example of a CSRF exempt view that uses the Spotify token
@@ -356,7 +357,9 @@ def get_songs_by_popularity(request):
     ]
     
     return JsonResponse({"status": "success", "songs": song_list})
+@csrf_protect
 @api_view(['POST'])
+@permission_classes([IsAuthenticated])
 def logout_view(request):
     """Handles user logout"""
 
@@ -369,8 +372,8 @@ def logout_view(request):
     return JsonResponse({'status': 'success', 'message': 'Logged out successfully'}, status=200)
 
 
-@api_view(['POST'])
-
+@csrf_protect
+@api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def recommend_friends(request):
     """Recommend friends based on similar music taste."""
@@ -407,6 +410,7 @@ from .models import User, FriendRequest
 from .kafka_producer import send_kafka_message
 from django.conf import settings
 
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def send_friend_request(request):
@@ -479,7 +483,7 @@ def send_friend_request(request):
             }
         }
     })
-
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def respond_to_friend_request(request):
@@ -539,7 +543,7 @@ def respond_to_friend_request(request):
         return JsonResponse({"status": "error", "message": str(e)}, status=500)
     
 from .models import Notification
-
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_notifications(request):
@@ -561,7 +565,7 @@ def get_notifications(request):
         })
     
     return JsonResponse({'notifications': data})
-
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def mark_notification_read(request, notification_id):
@@ -574,6 +578,8 @@ def mark_notification_read(request, notification_id):
     except Notification.DoesNotExist:
         return JsonResponse({'status': 'error', 'message': 'Notification not found'}, status=404)
 
+
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_friend_requests(request):
@@ -616,7 +622,7 @@ def get_friend_requests(request):
         "sent_requests": sent_data
     })
 
-
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def search_user(request, username):
@@ -853,13 +859,16 @@ import requests
 import requests
 
 
-
-@api_view(['POST'])
+@csrf_protect 
+@api_view(['POST']) 
 @permission_classes([IsAuthenticated])
 def like_song(request, spotify_track_id):
-    """Allows authenticated users to like a song, fetching details from Spotify if needed."""
+    """
+    Allows authenticated users to like/unlike a song, fetching details from Spotify if needed.
+    """
     user = request.user
-
+    
+    # Get or create the song
     song = Song.objects.filter(spotify_id=spotify_track_id).first()
     if not song:
         song_details = get_spotify_track(spotify_track_id)
@@ -873,41 +882,64 @@ def like_song(request, spotify_track_id):
             album=song_details['album'],
             duration=song_details['duration'],
             album_cover=song_details['album_cover'],
-            genre=song_details['genre'],
+            genre=song_details.get('genre'),
             url=song_details['url']
         )
+    
+    # Check if user already liked this song
+    action = Action.objects.filter(user=user, song=song, action_type='like').first()
+    
+    # Toggle like status based on action existence
+    if action:
+        # Unlike: Remove the like action
+        action.delete()
+        return JsonResponse({'status': 'success', 'message': 'Song unliked successfully', 'liked': False})
+    else:
+        # Like: Create new like action
+        Action.objects.create(user=user, song=song, action_type='like')
+        return JsonResponse({'status': 'success', 'message': 'Song liked successfully', 'liked': True})
 
-    action, created = Action.objects.get_or_create(user=user, song=song, action_type='like')
-    message = 'Song liked successfully' if created else 'Song was already liked'
-    return JsonResponse({'status': 'success', 'message': message})
-
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def save_song(request, spotify_track_id):
-    """Allows authenticated users to save a song, fetching details from Spotify if needed."""
+    """
+    Allows authenticated users to save/unsave a song, fetching details from Spotify if needed.
+    """
     user = request.user
-
+    
+    # Get or create the song
     song = Song.objects.filter(spotify_id=spotify_track_id).first()
     if not song:
         song_details = get_spotify_track(spotify_track_id)
         if not song_details:
             return JsonResponse({'status': 'error', 'message': 'Unable to fetch song details'}, status=404)
-
+        
         song = Song.objects.create(
             spotify_id=spotify_track_id,
             name=song_details['name'],
             artist=song_details['artist'],
             album=song_details['album'],
-            album_cover=song_details['album_cover'],
-            genre=song_details['genre'],
             duration=song_details['duration'],
+            album_cover=song_details['album_cover'],
+            genre=song_details.get('genre'),
             url=song_details['url']
         )
-
-    action, created = Action.objects.get_or_create(user=user, song=song, action_type='save')
-    message = 'Song saved successfully' if created else 'Song was already saved'
-    return JsonResponse({'status': 'success', 'message': message})
-
+    
+    # Check if user already saved this song
+    action = Action.objects.filter(user=user, song=song, action_type='save').first()
+    
+    # Toggle save status based on action existence
+    if action:
+        # Unsave: Remove the save action
+        action.delete()
+        return JsonResponse({'status': 'success', 'message': 'Song unsaved successfully', 'saved': False})
+    else:
+        # Save: Create new save action
+        Action.objects.create(user=user, song=song, action_type='save')
+        return JsonResponse({'status': 'success', 'message': 'Song saved successfully', 'saved': True})
+    
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def play_song(request, spotify_track_id):
@@ -935,7 +967,7 @@ def play_song(request, spotify_track_id):
             url=song_details['url']
         )
 
-    Action.objects.create(
+    Action.objects.get_or_create(
         user=user, 
         song=song, 
         action_type='play',
@@ -944,6 +976,7 @@ def play_song(request, spotify_track_id):
     )
     return JsonResponse({'status': 'success', 'message': 'Song played successfully'})
 
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def skip_song(request, spotify_track_id):
@@ -971,6 +1004,7 @@ def skip_song(request, spotify_track_id):
     return JsonResponse({'status': 'success', 'message': 'Song skipped successfully'})
 
 
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def view_song(request, spotify_track_id):
@@ -994,9 +1028,10 @@ def view_song(request, spotify_track_id):
             url=song_details['url']
         )
 
-    Action.objects.create(user=user, song=song, action_type='view')
+    Action.objects.get_or_create(user=user, song=song, action_type='view')
     return JsonResponse({'status': 'success', 'message': 'Song view recorded'})
 
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def share_song(request, spotify_track_id):
@@ -1032,6 +1067,8 @@ def share_song(request, spotify_track_id):
     )
     return JsonResponse({'status': 'success', 'message': 'Song share recorded'})
 
+
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def complete_song(request, spotify_track_id):
@@ -1056,6 +1093,8 @@ def complete_song(request, spotify_track_id):
     Action.objects.create(user=user, song=song, action_type='complete')
     return JsonResponse({'status': 'success', 'message': 'Song completion recorded'})
 
+
+@csrf_protect
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def track_search(request):
@@ -1116,7 +1155,74 @@ class GetSongView(View):
         }
 
         return JsonResponse(song_details, safe=False)
+
+
+@csrf_protect
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def log_interaction(request):
+    """Generic endpoint to log various user interactions with songs."""
+    user = request.user
     
+    try:
+        data = json.loads(request.body)
+        
+        # Required fields
+        action_type = data.get('action_type')
+        if not action_type:
+            return JsonResponse({'status': 'error', 'message': 'action_type is required'}, status=400)
+            
+        # Handle search interactions separately as they don't require a song
+        if action_type == 'search':
+            Action.objects.create(
+                user=user,
+                action_type=action_type,
+                search_query=data.get('search_query'),
+                search_type=data.get('search_type', 'general'),
+                context=data.get('context')
+            )
+            return JsonResponse({'status': 'success', 'message': 'Search interaction logged'})
+            
+        # For non-search interactions, song_id is required
+        spotify_track_id = data.get('song_id')
+        if not spotify_track_id:
+            return JsonResponse({'status': 'error', 'message': 'song_id is required'}, status=400)
+            
+        # Get or create the song
+        song = Song.objects.filter(spotify_id=spotify_track_id).first()
+        if not song:
+            song_details = get_spotify_track(spotify_track_id)
+            if not song_details:
+                return JsonResponse({'status': 'error', 'message': 'Unable to fetch song details'}, status=404)
+
+            song = Song.objects.create(
+                spotify_id=spotify_track_id,
+                name=song_details['name'],
+                artist=song_details['artist'],
+                album=song_details['album'],
+                album_cover=song_details['album_cover'],
+                genre=song_details.get('genre'),
+                duration=song_details['duration'],
+                url=song_details.get('url')
+            )
+        
+        # Create the action with additional optional fields
+        Action.objects.create(
+            user=user,
+            song=song,
+            action_type=action_type,
+            duration=data.get('duration'),
+            context=data.get('context')
+        )
+        
+        return JsonResponse({'status': 'success', 'message': f'Song {action_type} interaction logged'})
+        
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+
+
 @csrf_exempt
 def session(request):
     """Debug view to check session status"""
@@ -1130,9 +1236,7 @@ def session(request):
 
 
 
-
-
-
+@csrf_protect
 @api_view(['GET', 'POST', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def playlist_songs(request, playlist_id):
@@ -1175,44 +1279,64 @@ def playlist_songs(request, playlist_id):
             if not spotify_track_id:
                 return Response({"status": "error", "message": "Missing spotify_track_id"}, status=400)
             
-            # Find or create the song
-            song = Song.objects.filter(spotify_id=spotify_track_id).first()
-            if not song:
-                song_details = get_spotify_track(spotify_track_id)  # Fetch details from Spotify API
-                if not song_details:
-                    return Response({'status': 'error', 'message': 'Unable to fetch song details'}, status=404)
-                
-                # Save song with album cover
-                song = Song.objects.create(
-                    spotify_id=spotify_track_id,
-                    name=song_details['name'],
-                    artist=song_details['artist'],
-                    album=song_details['album'],
-                    duration=song_details['duration'],
-                    url=song_details['url'],
-                    album_cover=song_details['album_cover']  # Store album cover URL
-                )
+            # Always fetch the latest details from Spotify API to ensure we have album covers
+            song_details = get_spotify_track(spotify_track_id)
+            
+            if not song_details:
+                return Response({'status': 'error', 'message': 'Unable to fetch song details'}, status=404)
+            
+            # Update or create the song with fresh data from Spotify
+            song, created = Song.objects.update_or_create(
+                spotify_id=spotify_track_id,
+                defaults={
+                    'name': song_details['name'],
+                    'artist': song_details['artist'],
+                    'album': song_details['album'],
+                    'duration': song_details['duration'],
+                    'url': song_details['url'],
+                    'album_cover': song_details['album_cover'],
+                    'genre': song_details.get('genre')
+                }
+            )
             
             # Add to playlist if not already there
-            _, created = PlaylistSong.objects.get_or_create(playlist=playlist, song=song)
+            playlist_song, playlist_created = PlaylistSong.objects.get_or_create(playlist=playlist, song=song)
             
             return Response({
-                "status": "success", 
-                "message": "Song added to playlist" if created else "Song already in playlist",
+                "status": "success",
+                "message": "Song added to playlist" if playlist_created else "Song already in playlist",
                 "song": {
                     "id": song.id,
                     "spotify_id": song.spotify_id,
                     "name": song.name,
                     "artist": song.artist,
                     "album": song.album,
-                    "album_cover": song.album_cover  # Ensure album cover is returned
+                    "album_cover": song.album_cover
                 }
             })
             
         except json.JSONDecodeError:
             return Response({"status": "error", "message": "Invalid JSON"}, status=400)
+    
+    elif request.method == 'DELETE':
+        try:
+            data = json.loads(request.body)
+            song_id = data.get('song_id')
+            
+            if not song_id:
+                return Response({"status": "error", "message": "Missing song_id"}, status=400)
+            
+            deleted, _ = PlaylistSong.objects.filter(playlist=playlist, song_id=song_id).delete()
+            
+            if deleted:
+                return Response({"status": "success", "message": "Song removed from playlist"})
+            else:
+                return Response({"status": "error", "message": "Song not found in playlist"}, status=404)
+                
+        except json.JSONDecodeError:
+            return Response({"status": "error", "message": "Invalid JSON"}, status=400)
 
-
+@csrf_protect
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def playlists(request):
@@ -1252,7 +1376,8 @@ def playlists(request):
             
         except json.JSONDecodeError:
             return Response({"status": "error", "message": "Invalid JSON"}, status=400)
-        
+
+@csrf_protect     
 @api_view(['GET', 'PUT', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def playlist_detail(request, playlist_id):
@@ -1300,14 +1425,55 @@ def playlist_detail(request, playlist_id):
             "status": "success",
             "message": "Playlist deleted"
         })
+    
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_liked_songs(request):
     """Retrieve the playlist of liked songs for the authenticated user."""
-    liked_songs = Action.objects.filter(user=request.user, action_type="like").select_related("song")
-    serializer = LikedSongSerializer(liked_songs, many=True)  # Use the LikedSongSerializer for liked songs
-    return Response({"status": "success", "playlist": serializer.data})
+    # Get all liked songs
+    liked_songs = Action.objects.filter(
+        user=request.user, 
+        action_type="like"
+    ).select_related("song").order_by('-timestamp')
+    
+    # Refresh Spotify data for songs that might be missing album covers
+    for action in liked_songs:
+        # Check if album cover is missing
+        if not action.song.album_cover:
+            # Fetch fresh data from Spotify
+            spotify_track_id = action.song.spotify_id
+            if spotify_track_id:
+                song_details = get_spotify_track(spotify_track_id)
+                if song_details:
+                    # Update the song with fresh data including album cover
+                    Song.objects.filter(id=action.song.id).update(
+                        name=song_details['name'],
+                        artist=song_details['artist'],
+                        album=song_details['album'],
+                        duration=song_details['duration'],
+                        url=song_details['url'],
+                        album_cover=song_details['album_cover'],
+                        genre=song_details.get('genre')
+                    )
+    
+    # Refresh the queryset to get updated data
+    liked_songs = Action.objects.filter(
+        user=request.user, 
+        action_type="like"
+    ).select_related("song").order_by('-timestamp')
+    
+    # Serialize the data
+    serializer = LikedSongSerializer(liked_songs, many=True)
+    
+    # Format response to match frontend expectations
+    return Response({
+        "status": "success",
+        "playlist": serializer.data
+    })
 
+
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def list_friends(request):
@@ -1332,6 +1498,8 @@ def list_friends(request):
 
     return JsonResponse({'status': 'success', 'friends': friend_usernames})
 
+
+@csrf_protect
 @api_view(['POST', 'GET'])
 @permission_classes([IsAuthenticated])
 def update_profile(request):
@@ -1384,6 +1552,7 @@ def update_profile(request):
             'message': 'Profile updated successfully'
         })
 
+@csrf_protect
 # New dedicated endpoint for profile picture upload
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
@@ -1452,7 +1621,7 @@ def get_lyrics(track_name, artist_name):
     else:
         return "Lyrics not found!"
 
-
+@csrf_protect
 @api_view(['POST', 'GET', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def user_music(request):
@@ -1570,7 +1739,7 @@ def user_music(request):
 
 
 
-
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_preferences(request):
@@ -1593,6 +1762,7 @@ print("UserProfile fields:", [f.name for f in UserProfile._meta.get_fields()])
 
 from .serializer import SongSerializer, RecommendationSerializer
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_personalized_recommendations_view(request):
@@ -1807,6 +1977,7 @@ def recommend_songs_hybrid(user, limit=20):
     return unique_recommendations
 
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_song_recommendations(request):
@@ -1843,6 +2014,7 @@ def get_song_recommendations(request):
         'recommendations': recommendations
     }, status=status.HTTP_200_OK)
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def fetch_and_store_spotify_track(request, track_id):
@@ -1900,6 +2072,7 @@ def fetch_and_store_spotify_track(request, track_id):
         }
     }, status=status.HTTP_200_OK)
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def recommend_songs(request):
@@ -2225,6 +2398,7 @@ def get_trending_spotify_tracks(limit=10):
     # Placeholder implementation - should be replaced with actual API call
     return []
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_for_you_recommendations(request):
@@ -2316,6 +2490,7 @@ import urllib.parse
 
 # Configure logging
 logger = logging.getLogger(__name__)
+
 
 @require_http_methods(["GET"])
 def get_recommendations(request, spotify_id):
@@ -2475,6 +2650,9 @@ def get_recommendations(request, spotify_id):
             'details': str(e),
             'spotify_id': spotify_id
         }, status=500)
+    
+
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def recommend_friends(request, limit=10):
@@ -2579,6 +2757,7 @@ def recommend_friends(request, limit=10):
         'total_count': len(recommendations)
     })
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def recommend_songs_from_friends(request, limit=20):
@@ -2653,6 +2832,7 @@ def recommend_songs_from_friends(request, limit=20):
 
 
 
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_recently_played(request):
@@ -2716,6 +2896,9 @@ def get_recently_played(request):
 
 from django.db.models import Max
 
+
+
+@csrf_protect
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_most_played(request):
@@ -2823,7 +3006,8 @@ from .spotify_utils import (
 # JWT Authentication middleware
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, AuthenticationFailed
-
+from .spotify_utils import get_spotify_token, validate_spotify_id
+logger = logging.getLogger(__name__)
 
 class RecommendationAPIView(APIView):
     """
@@ -2831,6 +3015,10 @@ class RecommendationAPIView(APIView):
     """
     permission_classes = [IsAuthenticated]
     authentication_classes = [JWTAuthentication]
+    
+    @method_decorator(csrf_protect)
+    def dispatch(self, *args, **kwargs):
+        return super().dispatch(*args, **kwargs)
     
     def get_user_from_request(self, request):
         """Get the authenticated user from the request"""
@@ -2856,51 +3044,68 @@ class ForYouRecommendationsView(RecommendationAPIView):
     Endpoint for personalized 'For You' recommendations using various algorithms
     """
     
-    def get(self, request):
-        user = self.get_user_from_request(request)
-        limit = int(request.query_params.get('limit', 20))
-        algorithm = request.query_params.get('algorithm', 'hybrid')
-        
-        # Check if user is new or has limited interactions
-        action_count = Action.objects.filter(user=user).count()
-        
-        if action_count < 3:
-            # For new users with limited history, use the specialized method
-            track_data = get_recommendations_for_new_user(user, limit)
-            songs = store_spotify_tracks(track_data)
-            recommendation_source = "new_user"
-        else:
-            # Update user preferences based on actions before getting recommendations
-            update_preferences_based_on_actions(user)
+    def get(self, request, *args, **kwargs):
+        try:
+            user = self.get_user_from_request(request)
             
-            # Choose recommendation algorithm based on request or user profile
-            if algorithm == 'hybrid':
-                songs, recommendation_source = hybrid_recommendation(user, limit)
-            elif algorithm == 'als':
-                songs = cached_get_recommendations(user, limit, algorithm='als')
-                recommendation_source = "als"
-            elif algorithm == 'svd':
-                songs = cached_get_recommendations(user, limit, algorithm='svd')
-                recommendation_source = "svd"
-            elif algorithm == 'collaborative':
-                songs, _ = recommend_songs_combined(user, limit)
-                recommendation_source = "collaborative"
+            # Validate and sanitize inputs
+            try:
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            algorithm = request.query_params.get('algorithm', 'hybrid')
+            if algorithm not in ['hybrid', 'als', 'svd', 'collaborative']:
+                return Response({"error": "Invalid algorithm specified"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Check if user is new or has limited interactions
+            action_count = Action.objects.filter(user=user).count()
+            
+            if action_count < 3:
+                # For new users with limited history, use the specialized method
+                track_data = get_recommendations_for_new_user(user, limit)
+                songs = store_spotify_tracks(track_data)
+                recommendation_source = "new_user"
             else:
-                # Default to hybrid
-                songs, recommendation_source = hybrid_recommendation(user, limit)
+                # Update user preferences based on actions before getting recommendations
+                update_preferences_based_on_actions(user)
+                
+                # Choose recommendation algorithm based on request or user profile
+                if algorithm == 'hybrid':
+                    songs, recommendation_source = hybrid_recommendation(user, limit)
+                elif algorithm == 'als':
+                    songs = cached_get_recommendations(user, limit, algorithm='als')
+                    recommendation_source = "als"
+                elif algorithm == 'svd':
+                    songs = cached_get_recommendations(user, limit, algorithm='svd')
+                    recommendation_source = "svd"
+                elif algorithm == 'collaborative':
+                    songs, _ = recommend_songs_combined(user, limit)
+                    recommendation_source = "collaborative"
+                else:
+                    # Default to hybrid
+                    songs, recommendation_source = hybrid_recommendation(user, limit)
+                
+                # Add diversity to recommendations
+                song_scores = [(song, 1.0) for song in songs]  # Simple scoring for diversification
+                songs = [s for s, _ in diversify_recommendations(song_scores)]
             
-            # Add diversity to recommendations
-            song_scores = [(song, 1.0) for song in songs]  # Simple scoring for diversification
-            songs = [s for s, _ in diversify_recommendations(song_scores)]
-        
-        # Format the response
-        response_data = {
-            "recommendations": [self.format_song_response(song) for song in songs],
-            "algorithm": recommendation_source,
-            "limit": limit
-        }
-        
-        return Response(response_data)
+            # Format the response
+            response_data = {
+                "recommendations": [self.format_song_response(song) for song in songs],
+                "algorithm": recommendation_source,
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in ForYouRecommendationsView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class TrendingSongsView(RecommendationAPIView):
@@ -2908,21 +3113,40 @@ class TrendingSongsView(RecommendationAPIView):
     Endpoint for getting trending songs based on recent activity
     """
     
-    def get(self, request):
-        days = int(request.query_params.get('days', 7))
-        limit = int(request.query_params.get('limit', 20))
-        
-        # Get trending songs
-        trending_songs = get_trending_songs(days=days, limit=limit)
-        
-        # Format the response
-        response_data = {
-            "trending": [self.format_song_response(song) for song in trending_songs],
-            "time_period_days": days,
-            "limit": limit
-        }
-        
-        return Response(response_data)
+    def get(self, request, *args, **kwargs):
+        try:
+            # Validate and sanitize inputs
+            try:
+                days = int(request.query_params.get('days', 7))
+                if days < 1 or days > 90:
+                    return Response({"error": "Days must be between 1 and 90"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Days must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            try:
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get trending songs
+            trending_songs = get_trending_songs(days=days, limit=limit)
+            
+            # Format the response
+            response_data = {
+                "trending": [self.format_song_response(song) for song in trending_songs],
+                "time_period_days": days,
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in TrendingSongsView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class SimilarSongsView(RecommendationAPIView):
@@ -2930,45 +3154,62 @@ class SimilarSongsView(RecommendationAPIView):
     Get songs similar to a given song (by spotify_id)
     """
     
-    def get(self, request):
-        spotify_id = request.query_params.get('spotify_id')
-        limit = int(request.query_params.get('limit', 10))
-        
-        if not spotify_id:
-            return Response({"error": "spotify_id parameter is required"}, status=400)
-            
+    def get(self, request, *args, **kwargs):
         try:
-            # First check if the song exists in our database
-            try:
-                song = Song.objects.get(spotify_id=spotify_id)
-                artist = song.artist
-                genre = song.genre
-            except Song.DoesNotExist:
-                # If not, fetch it from Spotify
-                track_data = get_spotify_track(spotify_id)
-                if track_data:
-                    artist = track_data['artist']
-                    genre = track_data['genre']
-                else:
-                    return Response({"error": "Song not found"}, status=404)
+            spotify_id = request.query_params.get('spotify_id')
             
-            # Get similar tracks from Spotify
-            related_tracks = get_related_spotify_tracks(artist=artist, genre=genre, limit=limit)
+            if not spotify_id:
+                return Response({"error": "spotify_id parameter is required"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Store tracks in our database and return them
-            if related_tracks:
-                similar_songs = store_spotify_tracks(related_tracks)
-                response_data = {
-                    "similar_songs": [self.format_song_response(song) for song in similar_songs],
-                    "source": "spotify",
-                    "limit": limit
-                }
-                return Response(response_data)
-            else:
-                return Response({"error": "No similar songs found"}, status=404)
+            # Validate Spotify ID format
+            if not validate_spotify_id(spotify_id):
+                return Response({"error": "Invalid Spotify ID format"}, status=status.HTTP_400_BAD_REQUEST)
                 
-        except ValueError as e:
-            return Response({"error": str(e)}, status=400)
+            try:
+                limit = int(request.query_params.get('limit', 10))
+                if limit < 1 or limit > 50:
+                    return Response({"error": "Limit must be between 1 and 50"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            try:
+                # First check if the song exists in our database
+                try:
+                    song = Song.objects.get(spotify_id=spotify_id)
+                    artist = song.artist
+                    genre = song.genre
+                except Song.DoesNotExist:
+                    # If not, fetch it from Spotify
+                    track_data = get_spotify_track(spotify_id)
+                    if track_data:
+                        artist = track_data['artist']
+                        genre = track_data['genre']
+                    else:
+                        return Response({"error": "Song not found"}, status=status.HTTP_404_NOT_FOUND)
+                
+                # Get similar tracks from Spotify
+                related_tracks = get_related_spotify_tracks(artist=artist, genre=genre, limit=limit)
+                
+                # Store tracks in our database and return them
+                if related_tracks:
+                    similar_songs = store_spotify_tracks(related_tracks)
+                    response_data = {
+                        "similar_songs": [self.format_song_response(song) for song in similar_songs],
+                        "source": "spotify",
+                        "limit": limit
+                    }
+                    return Response(response_data)
+                else:
+                    return Response({"error": "No similar songs found"}, status=status.HTTP_404_NOT_FOUND)
+                    
+            except ValueError as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.exception(f"Error in SimilarSongsView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class NewTracksRecommendationView(RecommendationAPIView):
@@ -2976,60 +3217,73 @@ class NewTracksRecommendationView(RecommendationAPIView):
     Endpoint for recommending new tracks the user hasn't interacted with
     """
     
-    def get(self, request):
-        user = self.get_user_from_request(request)
-        limit = int(request.query_params.get('limit', 20))
-        
-        # Get all song IDs the user has interacted with
-        user_song_ids = set(Action.objects.filter(user=user).values_list('song_id', flat=True))
-        
-        # Get recommended songs using the hybrid algorithm
-        recommended_songs, algorithm = hybrid_recommendation(user, limit=limit*2)
-        
-        # Filter out songs the user has already interacted with
-        new_songs = [song for song in recommended_songs if song.id not in user_song_ids]
-        
-        # If we don't have enough recommendations, fetch some from Spotify
-        if len(new_songs) < limit:
-            # Try to get user preferences
+    def get(self, request, *args, **kwargs):
+        try:
+            user = self.get_user_from_request(request)
+            
             try:
-                profile = UserProfile.objects.get(user=user)
-                preferences = profile.preferences
-                
-                # Get favorite genres or artists
-                favorite_genres = preferences.get('favorite_genres', [])
-                favorite_artists = preferences.get('favorite_artists', [])
-                
-                if favorite_artists:
-                    spotify_tracks = get_related_spotify_tracks(artist=favorite_artists[0], limit=limit)
-                elif favorite_genres:
-                    spotify_tracks = get_related_spotify_tracks(genre=favorite_genres[0], limit=limit)
-                else:
-                    spotify_tracks = get_related_spotify_tracks(limit=limit)
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get all song IDs the user has interacted with
+            user_song_ids = set(Action.objects.filter(user=user).values_list('song_id', flat=True))
+            
+            # Get recommended songs using the hybrid algorithm
+            recommended_songs, algorithm = hybrid_recommendation(user, limit=limit*2)
+            
+            # Filter out songs the user has already interacted with
+            new_songs = [song for song in recommended_songs if song.id not in user_song_ids]
+            
+            # If we don't have enough recommendations, fetch some from Spotify
+            if len(new_songs) < limit:
+                # Try to get user preferences
+                try:
+                    profile = UserProfile.objects.get(user=user)
+                    preferences = profile.preferences
                     
-                # Store and add these tracks
-                spotify_songs = store_spotify_tracks(spotify_tracks)
-                
-                # Add only songs that the user hasn't interacted with
-                for song in spotify_songs:
-                    if song.id not in user_song_ids and song not in new_songs:
-                        new_songs.append(song)
+                    # Get favorite genres or artists
+                    favorite_genres = preferences.get('favorite_genres', [])
+                    favorite_artists = preferences.get('favorite_artists', [])
+                    
+                    if favorite_artists:
+                        spotify_tracks = get_related_spotify_tracks(artist=favorite_artists[0], limit=limit)
+                    elif favorite_genres:
+                        spotify_tracks = get_related_spotify_tracks(genre=favorite_genres[0], limit=limit)
+                    else:
+                        spotify_tracks = get_related_spotify_tracks(limit=limit)
                         
-                        # If we have enough songs, break
-                        if len(new_songs) >= limit:
-                            break
+                    # Store and add these tracks
+                    spotify_songs = store_spotify_tracks(spotify_tracks)
+                    
+                    # Add only songs that the user hasn't interacted with
+                    for song in spotify_songs:
+                        if song.id not in user_song_ids and song not in new_songs:
+                            new_songs.append(song)
                             
-            except UserProfile.DoesNotExist:
-                pass
-        
-        # Format the response
-        response_data = {
-            "new_recommendations": [self.format_song_response(song) for song in new_songs[:limit]],
-            "algorithm": f"{algorithm}_with_spotify",
-            "limit": limit
-        }
-        
-        return Response(response_data)
+                            # If we have enough songs, break
+                            if len(new_songs) >= limit:
+                                break
+                                
+                except UserProfile.DoesNotExist:
+                    pass
+            
+            # Format the response
+            response_data = {
+                "new_recommendations": [self.format_song_response(song) for song in new_songs[:limit]],
+                "algorithm": f"{algorithm}_with_spotify",
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in NewTracksRecommendationView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class UserBasedRecommendationView(RecommendationAPIView):
@@ -3037,24 +3291,37 @@ class UserBasedRecommendationView(RecommendationAPIView):
     Get recommendations based on similar users' preferences
     """
     
-    def get(self, request):
-        user = self.get_user_from_request(request)
-        limit = int(request.query_params.get('limit', 20))
-        
-        # Update user similarities to get fresh recommendations
-        update_user_similarities(user)
-        
-        # Get recommendations using collaborative filtering
-        songs, _ = recommend_songs_collaborative(user, limit)
-        
-        # Format the response
-        response_data = {
-            "recommendations": [self.format_song_response(song) for song in songs],
-            "algorithm": "collaborative_filtering",
-            "limit": limit
-        }
-        
-        return Response(response_data)
+    def get(self, request, *args, **kwargs):
+        try:
+            user = self.get_user_from_request(request)
+            
+            try:
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Update user similarities to get fresh recommendations
+            update_user_similarities(user)
+            
+            # Get recommendations using collaborative filtering
+            songs, _ = recommend_songs_collaborative(user, limit)
+            
+            # Format the response
+            response_data = {
+                "recommendations": [self.format_song_response(song) for song in songs],
+                "algorithm": "collaborative_filtering",
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in UserBasedRecommendationView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class MatrixFactorizationRecommendationView(RecommendationAPIView):
@@ -3062,26 +3329,42 @@ class MatrixFactorizationRecommendationView(RecommendationAPIView):
     Get recommendations using matrix factorization techniques (SVD or ALS)
     """
     
-    def get(self, request):
-        user = self.get_user_from_request(request)
-        limit = int(request.query_params.get('limit', 20))
-        algorithm = request.query_params.get('algorithm', 'svd')  # 'svd' or 'als'
-        
-        if algorithm.lower() == 'als':
-            songs = calculate_als_recommendations(user, limit)
-            algorithm_name = "Alternating Least Squares"
-        else:
-            songs = calculate_svd_recommendations(user, limit)
-            algorithm_name = "Singular Value Decomposition"
-        
-        # Format the response
-        response_data = {
-            "recommendations": [self.format_song_response(song) for song in songs],
-            "algorithm": algorithm_name,
-            "limit": limit
-        }
-        
-        return Response(response_data)
+    def get(self, request, *args, **kwargs):
+        try:
+            user = self.get_user_from_request(request)
+            
+            try:
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            algorithm = request.query_params.get('algorithm', 'svd')  # 'svd' or 'als'
+            if algorithm.lower() not in ['svd', 'als']:
+                return Response({"error": "Algorithm must be either 'svd' or 'als'"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            if algorithm.lower() == 'als':
+                songs = calculate_als_recommendations(user, limit)
+                algorithm_name = "Alternating Least Squares"
+            else:
+                songs = calculate_svd_recommendations(user, limit)
+                algorithm_name = "Singular Value Decomposition"
+            
+            # Format the response
+            response_data = {
+                "recommendations": [self.format_song_response(song) for song in songs],
+                "algorithm": algorithm_name,
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in MatrixFactorizationRecommendationView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class ActionLoggingView(APIView):
@@ -3091,69 +3374,89 @@ class ActionLoggingView(APIView):
     permission_classes = [IsAuthenticated]
     authentication_classes = [JWTAuthentication]
     
-    @method_decorator(csrf_exempt)
-    def post(self, request):
-        user = request.user
-        data = json.loads(request.body)
-        
-        song_id = data.get('song_id')
-        spotify_id = data.get('spotify_id')
-        action_type = data.get('action_type')
-        
-        if not action_type or (not song_id and not spotify_id):
-            return Response({"error": "Missing required parameters"}, status=400)
-            
-        if action_type not in ['play', 'like', 'save', 'share']:
-            return Response({"error": "Invalid action type"}, status=400)
-        
+    @method_decorator(csrf_protect)
+    def post(self, request, *args, **kwargs):
         try:
-            # Find or create the song
+            user = request.user
+            
+            try:
+                data = json.loads(request.body)
+            except json.JSONDecodeError:
+                return Response({"error": "Invalid JSON in request body"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            song_id = data.get('song_id')
+            spotify_id = data.get('spotify_id')
+            action_type = data.get('action_type')
+            
+            if not action_type or (not song_id and not spotify_id):
+                return Response({"error": "Missing required parameters"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            if action_type not in ['play', 'like', 'save', 'share']:
+                return Response({"error": "Invalid action type"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            if spotify_id and not validate_spotify_id(spotify_id):
+                return Response({"error": "Invalid Spotify ID format"}, status=status.HTTP_400_BAD_REQUEST)
+                
             if song_id:
-                song = Song.objects.get(id=song_id)
-            elif spotify_id:
                 try:
-                    song = Song.objects.get(spotify_id=spotify_id)
-                except Song.DoesNotExist:
-                    # Fetch song data from Spotify and create it
-                    track_data = get_spotify_track(spotify_id)
-                    if not track_data:
-                        return Response({"error": "Song not found on Spotify"}, status=404)
-                        
-                    song = Song.objects.create(
-                        spotify_id=spotify_id,
-                        name=track_data['name'],
-                        artist=track_data['artist'],
-                        album=track_data['album'],
-                        duration=track_data['duration'],
-                        spotify_url=track_data['url'],
-                        album_cover=track_data['album_cover'],
-                        genre=track_data['genre']
-                    )
+                    song_id = int(song_id)
+                except ValueError:
+                    return Response({"error": "Song ID must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Create the action
-            Action.objects.create(
-                user=user,
-                song=song,
-                action_type=action_type,
-                timestamp=datetime.now()
-            )
-            
-            # Update user preferences based on this new action
-            update_preferences_based_on_actions(user)
-            
-            # Trigger similarity updates for collaborative filtering (can be done asynchronously)
-            # Note: In production, consider making this a background task
-            update_user_similarities(user)
-            
-            return Response({"success": True, "message": f"{action_type} action logged successfully"})
-            
-        except Song.DoesNotExist:
-            return Response({"error": "Song not found"}, status=404)
+            try:
+                # Find or create the song
+                if song_id:
+                    song = Song.objects.get(id=song_id)
+                elif spotify_id:
+                    try:
+                        song = Song.objects.get(spotify_id=spotify_id)
+                    except Song.DoesNotExist:
+                        # Fetch song data from Spotify and create it
+                        track_data = get_spotify_track(spotify_id)
+                        if not track_data:
+                            return Response({"error": "Song not found on Spotify"}, status=status.HTTP_404_NOT_FOUND)
+                            
+                        song = Song.objects.create(
+                            spotify_id=spotify_id,
+                            name=track_data['name'],
+                            artist=track_data['artist'],
+                            album=track_data['album'],
+                            duration=track_data['duration'],
+                            spotify_url=track_data['url'],
+                            album_cover=track_data['album_cover'],
+                            genre=track_data['genre']
+                        )
+                
+                # Create the action
+                Action.objects.create(
+                    user=user,
+                    song=song,
+                    action_type=action_type,
+                    timestamp=datetime.now()
+                )
+                
+                # Update user preferences based on this new action
+                update_preferences_based_on_actions(user)
+                
+                # Trigger similarity updates for collaborative filtering (can be done asynchronously)
+                # Note: In production, consider making this a background task
+                update_user_similarities(user)
+                
+                return Response({"success": True, "message": f"{action_type} action logged successfully"})
+                
+            except Song.DoesNotExist:
+                return Response({"error": "Song not found"}, status=status.HTTP_404_NOT_FOUND)
+            except Exception as e:
+                logger.exception(f"Error processing action: {str(e)}")
+                return Response({"error": "An error occurred while processing your request"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
-            return Response({"error": str(e)}, status=500)
+            logger.exception(f"Error in ActionLoggingView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
-# Specialized endpoint for new users with no interaction history
 class NewUserRecommendationView(RecommendationAPIView):
     """
     Get recommendations for brand new users with no interaction history
@@ -3228,3 +3531,832 @@ class ContactRequestView(APIView):
             return Response({'message': 'Contact request submitted successfully'}, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
+
+from django.views.decorators.csrf import csrf_protect
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from .algorithms import get_similar_users
+@csrf_protect
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def artist_tracks(request, artist_id):
+    """
+    GET: Retrieve an artist's tracks, albums, and album tracks from Spotify API.
+    """
+    user = request.user
+    
+    # Validate Spotify artist ID
+    if not validate_spotify_id(artist_id):
+        return Response({"status": "error", "message": "Invalid Spotify artist ID format"}, status=400)
+    
+    # Get access token
+    access_token = get_spotify_token()
+    if not access_token:
+        return Response({"status": "error", "message": "Failed to get Spotify access token"}, status=500)
+    
+    try:
+        import requests
+        
+        headers = {"Authorization": f"Bearer {access_token}"}
+        
+        # Get artist info
+        artist_url = f"https://api.spotify.com/v1/artists/{artist_id}"
+        artist_response = requests.get(artist_url, headers=headers, timeout=10)
+        if artist_response.status_code != 200:
+            return Response({"status": "error", "message": f"Failed to fetch artist: {artist_response.text}"}, status=artist_response.status_code)
+        
+        artist_data = artist_response.json()
+        artist_info = {
+            "id": artist_data["id"],
+            "name": artist_data["name"],
+            "image": artist_data["images"][0]["url"] if artist_data.get("images") else None,
+            "genres": artist_data.get("genres", [])
+        }
+        
+        # Get artist's top tracks
+        tracks_url = f"https://api.spotify.com/v1/artists/{artist_id}/top-tracks?market=US"
+        tracks_response = requests.get(tracks_url, headers=headers, timeout=10)
+        
+        if tracks_response.status_code != 200:
+            return Response({"status": "error", "message": f"Failed to fetch tracks: {tracks_response.text}"}, status=tracks_response.status_code)
+        
+        tracks_data = tracks_response.json()
+        
+        # Process top tracks
+        top_tracks = []
+        for track in tracks_data["tracks"]:
+            track_info = {
+                "id": track["id"],
+                "name": track["name"],
+                "duration_ms": track["duration_ms"],
+                "popularity": track["popularity"],
+                "preview_url": track["preview_url"],
+                "album": {
+                    "id": track["album"]["id"],
+                    "name": track["album"]["name"],
+                    "release_date": track["album"]["release_date"],
+                    "album_cover": track["album"]["images"][0]["url"] if track["album"].get("images") else None
+                }
+            }
+            top_tracks.append(track_info)
+        
+        # Get artist's albums
+        albums_url = f"https://api.spotify.com/v1/artists/{artist_id}/albums?include_groups=album,single&limit=50"
+        albums_response = requests.get(albums_url, headers=headers, timeout=10)
+        
+        if albums_response.status_code != 200:
+            return Response({"status": "error", "message": f"Failed to fetch albums: {albums_response.text}"}, status=albums_response.status_code)
+        
+        albums_data = albums_response.json()
+        
+        # Process albums and get tracks for each album
+        albums = []
+        for album in albums_data["items"]:
+            album_info = {
+                "id": album["id"],
+                "name": album["name"],
+                "release_date": album["release_date"],
+                "album_type": album["album_type"],
+                "total_tracks": album["total_tracks"],
+                "album_cover": album["images"][0]["url"] if album.get("images") else None,
+                "tracks": []
+            }
+            
+            # Get tracks for this album
+            album_tracks_url = f"https://api.spotify.com/v1/albums/{album['id']}/tracks"
+            album_tracks_response = requests.get(album_tracks_url, headers=headers, timeout=10)
+            
+            if album_tracks_response.status_code == 200:
+                album_tracks_data = album_tracks_response.json()
+                
+                # For each track in album, get full track details
+                track_ids = [track["id"] for track in album_tracks_data["items"]]
+                
+                if track_ids:
+                    # Get full track details in batches of 50 (API limit)
+                    all_album_tracks = []
+                    for i in range(0, len(track_ids), 50):
+                        batch = track_ids[i:i+50]
+                        tracks_detail_url = f"https://api.spotify.com/v1/tracks?ids={','.join(batch)}"
+                        tracks_detail_response = requests.get(tracks_detail_url, headers=headers, timeout=10)
+                        
+                        if tracks_detail_response.status_code == 200:
+                            all_album_tracks.extend(tracks_detail_response.json()["tracks"])
+                    
+                    # Process full track details
+                    for track in all_album_tracks:
+                        if track:  # Sometimes the API returns null for tracks
+                            # Format track info according to your required structure
+                            track_data = {
+                                "spotify_id": track["id"],
+                                "name": track["name"],
+                                "artist": artist_info["name"],
+                                "album": album["name"],
+                                "duration": track["duration_ms"],
+                                "spotify_url": track["external_urls"]["spotify"],
+                                "album_cover": album_info["album_cover"],
+                                "genre": artist_info.get("genres", [])[0] if artist_info.get("genres") else ""
+                            }
+                            album_info["tracks"].append(track_data)
+            
+            albums.append(album_info)
+        
+        # Return the complete response
+        return Response({
+            "status": "success",
+            "artist": artist_info,
+            "top_tracks": top_tracks,
+            "albums": albums
+        })
+        
+    except requests.exceptions.RequestException as e:
+        logger.exception(f"Request exception in artist_tracks: {str(e)}")
+        return Response({"status": "error", "message": "Network error when contacting Spotify API"}, status=500)
+    except Exception as e:
+        logger.exception(f"Exception in artist_tracks: {str(e)}")
+        return Response({"status": "error", "message": f"An error occurred: {str(e)}"}, status=500)
+    
+class ArtistRecommendationView(RecommendationAPIView):
+    """
+    Endpoint for recommending artists based on user history and preferences.
+    Works for both established users and new users with no interaction history.
+    """
+    
+    def get(self, request, *args, **kwargs):
+        try:
+            user = self.get_user_from_request(request)
+            
+            try:
+                # Increased default from 10 to 20, max from 50 to 100
+                limit = int(request.query_params.get('limit', 20))
+                if limit < 1 or limit > 100:
+                    return Response({"error": "Limit must be between 1 and 100"}, status=status.HTTP_400_BAD_REQUEST)
+            except ValueError:
+                return Response({"error": "Limit must be a valid integer"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Get recommended artists
+            recommended_artists, source = self.recommend_artists(user, limit)
+            
+            # Check if we got empty recommendations and handle it
+            if not recommended_artists:
+                recommended_artists, source = self.get_spotify_popular_artists(limit)
+            
+            # Format the response
+            response_data = {
+                "artist_recommendations": recommended_artists,
+                "algorithm": source,
+                "limit": limit
+            }
+            
+            return Response(response_data)
+        except Exception as e:
+            logger.exception(f"Error in ArtistRecommendationView: {str(e)}")
+            return Response(
+                {"error": "An error occurred while processing your request"}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    def recommend_artists(self, user, limit):
+        """
+        Recommend artists based on user's history or provide default recommendations
+        Returns a tuple of (artists, source)
+        """
+        # Removed cache checking code
+
+        # Get user's interaction history
+        user_actions = Action.objects.filter(user=user)
+        action_count = user_actions.count()
+        
+        # For users with sufficient history
+        if action_count >= 5:
+            artists, source = self.recommend_from_history(user, limit)
+        # For users with limited history
+        elif 0 < action_count < 5:
+            artists, source = self.recommend_from_limited_history(user, limit)
+        # For completely new users
+        else:
+            artists, source = self.recommend_for_new_user(limit)
+        
+        # Verify we have recommendations, if not get from Spotify
+        if not artists:
+            artists, source = self.get_spotify_popular_artists(limit)
+        
+        # Removed caching code
+        
+        return artists, source
+    
+    def recommend_from_history(self, user, limit):
+        """
+        Get artist recommendations for users with sufficient history (5+ interactions)
+        Uses collaborative filtering and includes both familiar and new artists
+        """
+        # Get artists the user has interacted with and their counts
+        user_artists = defaultdict(int)
+        user_actions = Action.objects.filter(user=user).select_related('song')
+        
+        for action in user_actions:
+            if action.song.artist:
+                weight = 5.0 if action.action_type == 'like' else 3.0 if action.action_type == 'save' else 1.0
+                user_artists[action.song.artist] += weight
+        
+        # Get top artists the user already likes (for familiar recommendations)
+        familiar_artists = sorted(user_artists.items(), key=lambda x: x[1], reverse=True)[:int(limit * 0.3)]
+        familiar_artist_names = [artist for artist, _ in familiar_artists]
+        
+        # Get new artist recommendations based on similar users
+        new_artist_recommendations = self.get_new_artists_from_similar_users(user, familiar_artist_names, int(limit * 0.7))
+        
+        # Combine familiar and new artists
+        combined_artists = [{"name": artist, "score": score, "familiar": True} for artist, score in familiar_artists]
+        combined_artists.extend(new_artist_recommendations)
+        
+        # If we don't have enough recommendations, get more from Spotify
+        if len(combined_artists) < limit:
+            spotify_artists, _ = self.get_spotify_related_artists(familiar_artist_names[:2], limit - len(combined_artists))
+            combined_artists.extend(spotify_artists)
+        
+        # Ensure we don't have duplicates
+        seen_artists = set()
+        unique_artists = []
+        for artist_data in combined_artists:
+            if artist_data["name"] not in seen_artists:
+                seen_artists.add(artist_data["name"])
+                unique_artists.append(artist_data)
+        
+        # Enrich artist data with images
+        enriched_artists = self.enrich_artist_data(unique_artists[:limit])
+        
+        return enriched_artists, "collaborative_with_familiar"
+    
+    def get_new_artists_from_similar_users(self, user, familiar_artists, limit):
+        """
+        Get recommendations for new artists based on similar users
+        """
+        # Update user preferences
+        update_preferences_based_on_actions(user)
+        
+        # Get similar users
+        similar_users = get_similar_users(user, top_n=20)
+        
+        # Get artists liked by similar users
+        artist_scores = defaultdict(float)
+        
+        for similar_user, similarity_score in similar_users:
+            if similarity_score <= 0:
+                continue
+                
+            actions = Action.objects.filter(user=similar_user)
+            for action in actions:
+                if action.song.artist and action.song.artist not in familiar_artists:
+                    weight = 5.0 if action.action_type == 'like' else 3.0 if action.action_type == 'save' else 1.0
+                    artist_scores[action.song.artist] += similarity_score * weight
+        
+        # Get top new artists
+        top_artists = sorted(artist_scores.items(), key=lambda x: x[1], reverse=True)[:limit]
+        
+        return [{"name": artist, "score": score, "familiar": False} for artist, score in top_artists]
+    
+    def recommend_from_limited_history(self, user, limit):
+        """
+        Get artist recommendations for users with limited history (1-4 interactions)
+        Include some artists they've already interacted with plus related artists
+        """
+        # Get artists the user has interacted with
+        user_artists = defaultdict(int)
+        user_actions = Action.objects.filter(user=user).select_related('song')
+        
+        for action in user_actions:
+            if action.song.artist:
+                weight = 5.0 if action.action_type == 'like' else 3.0 if action.action_type == 'save' else 1.0
+                user_artists[action.song.artist] += weight
+        
+        # Include familiar artists (30% of recommendations)
+        familiar_artists = sorted(user_artists.items(), key=lambda x: x[1], reverse=True)[:int(limit * 0.3)]
+        familiar_artist_names = [artist for artist, _ in familiar_artists]
+        
+        # Get Spotify recommendations based on these artists
+        spotify_artists, source = self.get_spotify_related_artists(familiar_artist_names, limit - len(familiar_artists))
+        
+        # Combine familiar and new artists
+        combined_artists = [{"name": artist, "score": score, "familiar": True} for artist, score in familiar_artists]
+        combined_artists.extend(spotify_artists)
+        
+        # Ensure we don't have duplicates
+        seen_artists = set()
+        unique_artists = []
+        for artist_data in combined_artists:
+            if artist_data["name"] not in seen_artists:
+                seen_artists.add(artist_data["name"])
+                unique_artists.append(artist_data)
+        
+        # Enrich artist data with images
+        enriched_artists = self.enrich_artist_data(unique_artists[:limit])
+        
+        return enriched_artists, f"limited_history_with_{source}"
+    
+    def recommend_for_new_user(self, limit):
+        """
+        Get artist recommendations for completely new users
+        Uses a mix of popular artists from DB and Spotify
+        """
+        # Try to get popular artists from DB first
+        db_artists = self.get_popular_artists_from_db(limit)
+        
+        # If we don't have enough from DB, supplement with Spotify
+        if len(db_artists) < limit:
+            spotify_artists, _ = self.get_spotify_popular_artists(limit - len(db_artists))
+            combined_artists = db_artists + spotify_artists
+        else:
+            combined_artists = db_artists
+        
+        # Ensure we have enough diversity
+        if len(combined_artists) >= limit * 2:
+            # Take 70% most popular and 30% random from the rest for discovery
+            top_count = int(limit * 0.7)
+            diverse_count = limit - top_count
+            
+            top_artists = combined_artists[:top_count]
+            
+            # Get some less popular artists for diversity
+            import random
+            diverse_pool = combined_artists[top_count:limit*2]
+            diverse_artists = random.sample(diverse_pool, diverse_count)
+            
+            result = top_artists + diverse_artists
+        else:
+            result = combined_artists[:limit]
+        
+        # Enrich artist data with images
+        enriched_artists = self.enrich_artist_data(result)
+        
+        return enriched_artists, "new_user_recommendations"
+    
+    def get_popular_artists_from_db(self, limit):
+        """Get popular artists from database based on interactions"""
+        # Combine play, like, and save counts with weights
+        artist_scores = defaultdict(float)
+        
+        # Get play counts
+        play_counts = Action.objects.filter(action_type='play').values('song__artist').annotate(
+            count=Count('id')
+        ).order_by('-count')
+        
+        for item in play_counts:
+            if item['song__artist']:
+                artist_scores[item['song__artist']] += item['count'] * 1.0
+        
+        # Get like counts (weighted higher)
+        like_counts = Action.objects.filter(action_type='like').values('song__artist').annotate(
+            count=Count('id')
+        ).order_by('-count')
+        
+        for item in like_counts:
+            if item['song__artist']:
+                artist_scores[item['song__artist']] += item['count'] * 5.0
+        
+        # Get save counts
+        save_counts = Action.objects.filter(action_type='save').values('song__artist').annotate(
+            count=Count('id')
+        ).order_by('-count')
+        
+        for item in save_counts:
+            if item['song__artist']:
+                artist_scores[item['song__artist']] += item['count'] * 3.0
+        
+        # Get trending (recent) artists
+        recent_date = timezone.now() - timezone.timedelta(days=7)
+        recent_actions = Action.objects.filter(timestamp__gte=recent_date).values('song__artist').annotate(
+            count=Count('id')
+        ).order_by('-count')
+        
+        for item in recent_actions:
+            if item['song__artist']:
+                artist_scores[item['song__artist']] += item['count'] * 2.0  # Trending bonus
+        
+        # Sort and format
+        top_artists = sorted(artist_scores.items(), key=lambda x: x[1], reverse=True)[:limit*2]
+        return [{"name": artist, "score": score} for artist, score in top_artists]
+    
+    def get_spotify_popular_artists(self, limit):
+        """
+        Get popular artists from Spotify
+        Uses the Spotify API to fetch current popular artists
+        """
+        try:
+            # Get Spotify token
+            token = get_spotify_token()
+            if not token:
+                return [], "spotify_failed"
+            
+            # Make request to Spotify API for top tracks
+            headers = {
+                'Authorization': f'Bearer {token}'
+            }
+            
+            # Get global top 50 playlist
+            response = requests.get(
+                'https://api.spotify.com/v1/playlists/37i9dQZEVXbMDoHDwVN2tF/tracks',
+                headers=headers,
+                params={'limit': limit*2, 'fields': 'items(track(name,artists(name,id)))'}
+            )
+            
+            if response.status_code != 200:
+                return [], "spotify_failed"
+            
+            data = response.json()
+            
+            # Extract artists
+            artists = []
+            artist_set = set()
+            artist_ids = []  # Store artist IDs for fetching images
+            
+            for item in data.get('items', []):
+                track = item.get('track', {})
+                for artist in track.get('artists', []):
+                    artist_name = artist.get('name')
+                    artist_id = artist.get('id')
+                    
+                    if artist_name and artist_name not in artist_set and artist_id:
+                        artists.append({
+                            "name": artist_name, 
+                            "score": 1.0, 
+                            "source": "spotify_charts",
+                            "id": artist_id  # Store ID for image lookup
+                        })
+                        artist_set.add(artist_name)
+                        artist_ids.append(artist_id)
+                        
+                        if len(artists) >= limit*2:  # Get more artists to ensure we have enough after filtering
+                            break
+                
+                if len(artists) >= limit*2:
+                    break
+            
+            # Get artist images
+            artists_with_images = self.get_artist_images(artists, token)
+            
+            return artists_with_images[:limit], "spotify_popular"
+            
+        except Exception as e:
+            logger.exception(f"Error getting Spotify popular artists: {str(e)}")
+            return [], "spotify_failed"
+    
+    def get_spotify_related_artists(self, seed_artists, limit):
+        """
+        Get related artists from Spotify based on seed artists
+        """
+        try:
+            if not seed_artists:
+                return self.get_spotify_popular_artists(limit)
+            
+            # Get Spotify token
+            token = get_spotify_token()
+            if not token:
+                return [], "spotify_failed"
+            
+            headers = {
+                'Authorization': f'Bearer {token}'
+            }
+            
+            # First search for the artist ID
+            related_artists = []
+            for seed_artist in seed_artists[:2]:  # Use up to 2 seed artists
+                search_response = requests.get(
+                    'https://api.spotify.com/v1/search',
+                    headers=headers,
+                    params={'q': seed_artist, 'type': 'artist', 'limit': 1}
+                )
+                
+                if search_response.status_code != 200:
+                    continue
+                
+                search_data = search_response.json()
+                if 'artists' in search_data and 'items' in search_data['artists'] and search_data['artists']['items']:
+                    artist_id = search_data['artists']['items'][0]['id']
+                    
+                    # Now get related artists
+                    related_response = requests.get(
+                        f'https://api.spotify.com/v1/artists/{artist_id}/related-artists',
+                        headers=headers
+                    )
+                    
+                    if related_response.status_code == 200:
+                        for artist in related_response.json().get('artists', []):
+                            related_artists.append({
+                                "name": artist['name'],
+                                "score": 1.0,
+                                "familiar": False,
+                                "source": f"related_to_{seed_artist}",
+                                "id": artist['id'],
+                                "images": artist.get('images', [])  # Spotify already includes images here
+                            })
+            
+            # If we couldn't get related artists, fall back to popular
+            if not related_artists:
+                return self.get_spotify_popular_artists(limit)
+            
+            # Process images for consistent format
+            for artist in related_artists:
+                if 'images' in artist and artist['images']:
+                    image_urls = {}
+                    for img in artist['images']:
+                        if 'height' in img and 'url' in img:
+                            if img['height'] <= 64:
+                                image_urls['small'] = img['url']
+                            elif img['height'] <= 300:
+                                image_urls['medium'] = img['url']
+                            else:
+                                image_urls['large'] = img['url']
+                    
+                    artist['image_urls'] = image_urls
+                    del artist['images']  # Remove the original format
+            
+            # Ensure no duplicate artists
+            seen_artists = set()
+            unique_artists = []
+            for artist in related_artists:
+                if artist["name"] not in seen_artists:
+                    seen_artists.add(artist["name"])
+                    unique_artists.append(artist)
+            
+            return unique_artists[:limit], "spotify_related"
+            
+        except Exception as e:
+            logger.exception(f"Error getting Spotify related artists: {str(e)}")
+            return self.get_spotify_popular_artists(limit)
+    
+    def get_artist_images(self, artists, token=None):
+        """
+        Fetch artist images from Spotify API
+        """
+        try:
+            if not token:
+                token = get_spotify_token()
+                if not token:
+                    return artists
+            
+            headers = {
+                'Authorization': f'Bearer {token}'
+            }
+            
+            # Collect artist IDs that need images
+            artist_ids = []
+            for artist in artists:
+                if 'id' in artist and not artist.get('image_urls'):
+                    artist_ids.append(artist['id'])
+            
+            # Spotify allows up to 50 IDs per request
+            batch_size = 50
+            for i in range(0, len(artist_ids), batch_size):
+                batch_ids = artist_ids[i:i + batch_size]
+                if not batch_ids:
+                    continue
+                    
+                # Request artist details
+                response = requests.get(
+                    'https://api.spotify.com/v1/artists',
+                    headers=headers,
+                    params={'ids': ','.join(batch_ids)}
+                )
+                
+                if response.status_code != 200:
+                    continue
+                
+                data = response.json()
+                
+                # Map the returned images to our artists
+                for artist_data in data.get('artists', []):
+                    artist_id = artist_data.get('id')
+                    images = artist_data.get('images', [])
+                    
+                    if not artist_id or not images:
+                        continue
+                    
+                    # Find the matching artist in our list
+                    for artist in artists:
+                        if artist.get('id') == artist_id:
+                            # Create image URLs object with different sizes
+                            image_urls = {}
+                            for img in images:
+                                if 'height' in img and 'url' in img:
+                                    if img['height'] <= 64:
+                                        image_urls['small'] = img['url']
+                                    elif img['height'] <= 300:
+                                        image_urls['medium'] = img['url']
+                                    else:
+                                        image_urls['large'] = img['url']
+                            
+                            artist['image_urls'] = image_urls
+                            break
+            
+            return artists
+            
+        except Exception as e:
+            logger.exception(f"Error fetching artist images: {str(e)}")
+            return artists
+    
+    def enrich_artist_data(self, artists):
+        """
+        Add images to artists that don't have them yet
+        """
+        # Check if any artists need images
+        artists_needing_images = [artist for artist in artists if not artist.get('image_urls') and not artist.get('id')]
+        
+        if not artists_needing_images:
+            return artists
+        
+        try:
+            # Get Spotify token
+            token = get_spotify_token()
+            if not token:
+                return artists
+            
+            headers = {
+                'Authorization': f'Bearer {token}'
+            }
+            
+            # Search for each artist
+            for artist in artists_needing_images:
+                search_response = requests.get(
+                    'https://api.spotify.com/v1/search',
+                    headers=headers,
+                    params={'q': artist['name'], 'type': 'artist', 'limit': 1}
+                )
+                
+                if search_response.status_code != 200:
+                    continue
+                
+                search_data = search_response.json()
+                if 'artists' in search_data and 'items' in search_data['artists'] and search_data['artists']['items']:
+                    spotify_artist = search_data['artists']['items'][0]
+                    artist['id'] = spotify_artist['id']
+                    
+                    # Process images
+                    images = spotify_artist.get('images', [])
+                    if images:
+                        image_urls = {}
+                        for img in images:
+                            if 'height' in img and 'url' in img:
+                                if img['height'] <= 64:
+                                    image_urls['small'] = img['url']
+                                elif img['height'] <= 300:
+                                    image_urls['medium'] = img['url']
+                                else:
+                                    image_urls['large'] = img['url']
+                        
+                        artist['image_urls'] = image_urls
+            
+            return artists
+            
+        except Exception as e:
+            logger.exception(f"Error enriching artist data: {str(e)}")
+            return artists
+        
+
+
+
+from datetime import datetime, timedelta
+from django.utils import timezone
+from .models import Song, ChartEntry
+from .lastfm_utils import get_top_tracks, get_artist_top_tracks, format_track_data
+
+@csrf_exempt
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_top_charts(request):
+    """Get top charts for weekly or monthly periods"""
+    period = request.GET.get('period', 'weekly')
+    limit = int(request.GET.get('limit', 10))
+    
+    # Check if we have recent chart data
+    now = timezone.now()
+    if period == 'weekly':
+        threshold = now - timedelta(days=1)  # Refresh daily for weekly charts
+    else:
+        threshold = now - timedelta(days=7)  # Refresh weekly for monthly charts
+    
+    recent_chart = ChartEntry.objects.filter(
+        period=period,
+        date_created__gte=threshold
+    ).order_by('position')
+    
+    # If we have recent chart data, return it
+    if recent_chart.exists():
+        chart_data = []
+        for entry in recent_chart[:limit]:
+            song = entry.song
+            chart_data.append({
+                'position': entry.position,
+                'id': str(song.id),
+                'spotify_id': song.spotify_id,
+                'name': song.name,
+                'artist': song.artist,
+                'album': song.album,
+                'album_cover': song.album_cover,
+                'duration': song.duration,
+                'listeners': entry.listeners,
+                'playcount': entry.playcount
+            })
+        return JsonResponse({'status': 'success', 'data': chart_data})
+    
+    # Otherwise fetch new chart data from Last.fm
+    lastfm_period = '7day' if period == 'weekly' else '1month'
+    tracks = get_top_tracks(period=lastfm_period, limit=limit)
+    
+    if not tracks:
+        return JsonResponse({'status': 'error', 'message': 'Unable to fetch chart data'}, status=404)
+    
+    # Process and store chart data
+    chart_data = []
+    for position, track in enumerate(tracks, 1):
+        track_data = format_track_data(track)
+        
+        # Check if song exists in our database
+        song = Song.objects.filter(name=track_data['name'], artist=track_data['artist']).first()
+        
+        # If not, create it
+        if not song:
+            song = Song.objects.create(
+                name=track_data['name'],
+                artist=track_data['artist'],
+                album=track_data['album'],
+                album_cover=track_data['album_cover'],
+                genre=track_data['genre'],
+                duration=track_data['duration'],
+                url=track_data['url']
+                # Note: spotify_id would be None/blank here
+            )
+        
+        # Create chart entry
+        ChartEntry.objects.create(
+            song=song,
+            position=position,
+            period=period,
+            listeners=track_data['listeners'],
+            playcount=track_data['playcount']
+        )
+        
+        chart_data.append({
+            'position': position,
+            'id': str(song.id),
+            'spotify_id': song.spotify_id if song.spotify_id else '',
+            'name': song.name,
+            'artist': song.artist,
+            'album': song.album,
+            'album_cover': song.album_cover,
+            'duration': song.duration,
+            'listeners': track_data['listeners'],
+            'playcount': track_data['playcount']
+        })
+    
+    return JsonResponse({'status': 'success', 'data': chart_data})
+
+@csrf_exempt
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_artist_charts(request, artist_name):
+    """Get top tracks for a specific artist"""
+    period = request.GET.get('period', 'weekly')
+    limit = int(request.GET.get('limit', 10))
+    
+    # Fetch from Last.fm
+    lastfm_period = '7day' if period == 'weekly' else '1month'
+    tracks = get_artist_top_tracks(artist_name, period=lastfm_period, limit=limit)
+    
+    if not tracks:
+        return JsonResponse({'status': 'error', 'message': 'Unable to fetch artist chart data'}, status=404)
+    
+    # Process track data
+    chart_data = []
+    for position, track in enumerate(tracks, 1):
+        track_data = format_track_data(track)
+        chart_data.append({
+            'position': position,
+            'name': track_data['name'],
+            'artist': track_data['artist'],
+            'album': track_data['album'],
+            'album_cover': track_data['album_cover'],
+            'duration': track_data['duration'],
+            'listeners': track_data['listeners'],
+            'playcount': track_data['playcount']
+        })
+    
+    return JsonResponse({'status': 'success', 'data': chart_data})
+
+
+def enhance_with_spotify_data(song):
+    """
+    When a Spotify ID is available, update song with better metadata
+    """
+    if not song.spotify_id:
+        return song
+    
+    spotify_data = get_spotify_track(song.spotify_id)
+    if spotify_data:
+        song.album_cover = spotify_data['album_cover'] or song.album_cover
+        song.genre = spotify_data['genre'] or song.genre
+        song.save()
+    
+    return song

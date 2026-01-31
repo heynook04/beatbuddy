@@ -563,7 +563,7 @@ const Navbar: React.FC = () => {
         <div className="flex items-center justify-between h-16">
           <div className="flex-shrink-0 pl-0">
             <Link href="/">
-              <span className="font-bold px-10 text-xl cursor-pointer">Musicapp</span>
+              <span className="font-bold px-10 text-xl cursor-pointer">BeatBuddy</span>
             </Link>
           </div>
           <div className="hidden md:block flex-grow mx-8">
